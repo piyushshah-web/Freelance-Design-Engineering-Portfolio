@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Check, Layers } from 'lucide-react';
 import {
   HERO_IMAGE,
@@ -14,6 +14,15 @@ import { ProjectCard } from './components/ProjectCard';
 import { CaseStudyModal } from './components/CaseStudyModal';
 import { ContactSection } from './components/ContactSection';
 import { BrandLogoMark } from './components/BrandLogo';
+import { AdminInboxModal } from './components/AdminInboxModal';
+import { GoogleFormModal } from './components/GoogleFormModal';
+import {
+  INQUIRY_STORAGE_KEY,
+  loadSavedInquiries,
+  persistSavedInquiries,
+  type DeliveryStatus,
+  type SavedInquiry,
+} from './lib/inquiries';
 
 const CATEGORIES: ProjectCategory[] = [
   'All Work',
@@ -40,6 +49,55 @@ export default function App() {
   const [prefillNote, setPrefillNote] = useState('');
   const [prefillVersion, setPrefillVersion] = useState(0);
   const [heroImageFailed, setHeroImageFailed] = useState(false);
+  const [adminInboxOpen, setAdminInboxOpen] = useState(false);
+  const [adminSessionToken, setAdminSessionToken] = useState<string | null>(
+    null,
+  );
+  const [googleFormOpen, setGoogleFormOpen] = useState(false);
+  const [savedInquiries, setSavedInquiries] = useState<SavedInquiry[]>(() =>
+    loadSavedInquiries(),
+  );
+
+  const handleInquirySaved = (inquiry: SavedInquiry) => {
+    setSavedInquiries((prev) => {
+      const next = [inquiry, ...prev].slice(0, 5);
+      persistSavedInquiries(next);
+      return next;
+    });
+  };
+
+  const handleInquiryStatusUpdated = (
+    inquiryId: string,
+    status: DeliveryStatus,
+  ) => {
+    setSavedInquiries((prev) => {
+      const next = prev.map((item) =>
+        item.id === inquiryId ? { ...item, deliveryStatus: status } : item,
+      );
+      persistSavedInquiries(next);
+      return next;
+    });
+  };
+
+  const handleClearSavedInquiries = () => {
+    setSavedInquiries([]);
+    try {
+      window.localStorage.removeItem(INQUIRY_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    const checkHash = () => {
+      if (window.location.hash === '#admin') {
+        setAdminInboxOpen(true);
+      }
+    };
+    checkHash();
+    window.addEventListener('hashchange', checkHash);
+    return () => window.removeEventListener('hashchange', checkHash);
+  }, []);
 
   const filteredProjects =
     activeCategory === 'All Work'
@@ -112,6 +170,13 @@ export default function App() {
             >
               Contact
             </a>
+            <button
+              type="button"
+              onClick={() => setGoogleFormOpen(true)}
+              className="hover:text-[#111111] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Google Form
+            </button>
           </nav>
 
           <button
@@ -444,6 +509,10 @@ export default function App() {
           onSelectScope={setSelectedScope}
           prefillNote={prefillNote}
           prefillVersion={prefillVersion}
+          savedInquiries={savedInquiries}
+          onInquirySaved={handleInquirySaved}
+          onInquiryStatusUpdated={handleInquiryStatusUpdated}
+          onClearSavedInquiries={handleClearSavedInquiries}
         />
       </main>
 
@@ -455,7 +524,7 @@ export default function App() {
               <span>Forma &amp; Code</span>
             </span>
             <span aria-hidden="true">·</span>
-            <span>© 2026 Forma &amp; Code Studio</span>
+            <span>© 2026 Forma &amp; Code · Made by Piyush</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-6">
@@ -477,12 +546,13 @@ export default function App() {
             >
               Contact
             </a>
-            <a
-              href="mailto:piyushshahgzb1@gmail.com"
-              className="hover:text-[#111111] transition-colors whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => setAdminInboxOpen(true)}
+              className="hover:text-[#111111] transition-colors whitespace-nowrap cursor-pointer"
             >
-              piyushshahgzb1@gmail.com
-            </a>
+              Admin
+            </button>
           </div>
         </div>
       </footer>
@@ -491,6 +561,21 @@ export default function App() {
         project={selectedProject}
         onClose={() => setSelectedProject(null)}
         onInquire={handleModalInquire}
+      />
+
+      <AdminInboxModal
+        isOpen={adminInboxOpen}
+        onClose={() => setAdminInboxOpen(false)}
+        sessionToken={adminSessionToken}
+        onSessionTokenChange={setAdminSessionToken}
+      />
+
+      <GoogleFormModal
+        isOpen={googleFormOpen}
+        onClose={() => setGoogleFormOpen(false)}
+        defaultScope={selectedScope}
+        onInquirySaved={handleInquirySaved}
+        onInquiryStatusUpdated={handleInquiryStatusUpdated}
       />
     </div>
   );

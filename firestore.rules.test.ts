@@ -1,0 +1,187 @@
+/**
+ * Verification matrix for the "Dirty Dozen" adversarial payloads against firestore.rules.
+ * Executed conceptually against emulator/rule logic in Phase 0 & Phase 5.
+ */
+export interface RuleTestCase {
+  id: number;
+  name: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  path: string;
+  auth: { uid?: string; email?: string; email_verified?: boolean } | null;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED' | 'ALLOW';
+}
+
+export const DIRTY_DOZEN_TESTS: RuleTestCase[] = [
+  {
+    id: 1,
+    name: 'Unauthenticated list on inquiries',
+    operation: 'list',
+    path: '/inquiries',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Non-admin authenticated list on inquiries',
+    operation: 'list',
+    path: '/inquiries',
+    auth: { uid: 'stranger-1', email: 'stranger@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Unverified admin email spoofing',
+    operation: 'list',
+    path: '/inquiries',
+    auth: { uid: 'spoof-1', email: 'piyushshahgzb1@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Shadow field injection on inquiry create',
+    operation: 'create',
+    path: '/inquiries/inq-test-1',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1001',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'product-design',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'Valid twenty plus character project inquiry message.',
+      status: 'new',
+      isAdminApproved: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Pre-set non-new status on inquiry create',
+    operation: 'create',
+    path: '/inquiries/inq-test-2',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1002',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'product-design',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'Valid twenty plus character project inquiry message.',
+      status: 'replied',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Forged client timestamp on inquiry create',
+    operation: 'create',
+    path: '/inquiries/inq-test-3',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1003',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'product-design',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'Valid twenty plus character project inquiry message.',
+      status: 'new',
+      createdAt: '2020-01-01T00:00:00Z',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Oversized message payload (>4000 chars)',
+    operation: 'create',
+    path: '/inquiries/inq-test-4',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1004',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'product-design',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'a'.repeat(4001),
+      status: 'new',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Invalid document ID characters',
+    operation: 'create',
+    path: '/inquiries/bad$id',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Short message under 20 chars',
+    operation: 'create',
+    path: '/inquiries/inq-test-5',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1005',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'product-design',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'Too short',
+      status: 'new',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Invalid scope enum value',
+    operation: 'create',
+    path: '/inquiries/inq-test-6',
+    auth: null,
+    payload: {
+      referenceCode: 'INQ-1006',
+      name: 'Alex',
+      email: 'alex@example.com',
+      company: '',
+      scope: 'invalid-scope',
+      budget: '$10k – $25k',
+      timeline: '1–2 Months',
+      message: 'Valid twenty plus character project inquiry message.',
+      status: 'new',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Admin mutating immutable email field',
+    operation: 'update',
+    path: '/inquiries/inq-test-1',
+    auth: { uid: 'admin-1', email: 'piyushshahgzb1@gmail.com', email_verified: true },
+    payload: {
+      email: 'hijacked@example.com',
+      status: 'reviewed',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Self-promotion into /admins collection',
+    operation: 'create',
+    path: '/admins/stranger-1',
+    auth: { uid: 'stranger-1', email: 'stranger@example.com', email_verified: true },
+    payload: {
+      email: 'stranger@example.com',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];

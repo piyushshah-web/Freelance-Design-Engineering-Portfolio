@@ -5,65 +5,32 @@ import {
   Check,
   CheckCircle2,
   Copy,
-  Loader2,
-  Mail,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import type { ServiceScopeId } from '../data/portfolio';
-
-export type DeliveryStatus =
-  | 'sending'
-  | 'delivered'
-  | 'activation-pending'
-  | 'mailto-fallback';
-
-export interface SavedInquiry {
-  id: string;
-  referenceCode: string;
-  name: string;
-  email: string;
-  company: string;
-  scope: ServiceScopeId;
-  budget: string;
-  timeline: string;
-  message: string;
-  submittedAt: string;
-  deliveryStatus?: DeliveryStatus;
-}
+import {
+  BUDGET_OPTIONS,
+  formatBudgetLabel,
+  formatScopeLabel,
+  postInquiryToBackend,
+  SCOPE_OPTIONS,
+  TIMELINE_OPTIONS,
+  validateInquiryFields,
+  type DeliveryStatus,
+  type SavedInquiry,
+} from '../lib/inquiries';
+import { BrandLogoMark } from './BrandLogo';
 
 interface ContactSectionProps {
   selectedScope: ServiceScopeId;
   onSelectScope: (scope: ServiceScopeId) => void;
   prefillNote: string;
   prefillVersion: number;
-}
-
-const STORAGE_KEY = 'forma_code_inquiries_v1';
-const STUDIO_EMAIL = 'piyushshahgzb1@gmail.com';
-const FORMSUBMIT_ENDPOINT = `https://formsubmit.co/ajax/${STUDIO_EMAIL}`;
-
-const SCOPE_OPTIONS: { id: ServiceScopeId; label: string }[] = [
-  { id: 'product-design', label: 'Product Design' },
-  { id: 'design-system', label: 'Design System' },
-  { id: 'web-engineering', label: 'Web Engineering' },
-  { id: 'advisory', label: 'Advisory Retainer' },
-];
-
-const BUDGET_OPTIONS = [
-  '$5k – $10k',
-  '$10k – $25k',
-  '$25k+',
-  'Hourly / Retainer',
-];
-
-const TIMELINE_OPTIONS = [
-  'Immediate (2 weeks)',
-  '1–2 Months',
-  'Flexible',
-];
-
-function formatScopeLabel(id: ServiceScopeId): string {
-  return SCOPE_OPTIONS.find((item) => item.id === id)?.label ?? 'Product Design';
+  savedInquiries: SavedInquiry[];
+  onInquirySaved: (inquiry: SavedInquiry) => void;
+  onInquiryStatusUpdated: (inquiryId: string, status: DeliveryStatus) => void;
+  onClearSavedInquiries: () => void;
 }
 
 export function ContactSection({
@@ -71,11 +38,17 @@ export function ContactSection({
   onSelectScope,
   prefillNote,
   prefillVersion,
+  savedInquiries,
+  onInquirySaved,
+  onInquiryStatusUpdated,
+  onClearSavedInquiries,
 }: ContactSectionProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [company, setCompany] = useState('');
+  const [customScope, setCustomScope] = useState('');
   const [budget, setBudget] = useState(BUDGET_OPTIONS[1]);
+  const [customBudget, setCustomBudget] = useState('');
   const [timeline, setTimeline] = useState(TIMELINE_OPTIONS[1]);
   const [message, setMessage] = useState('');
 
@@ -84,23 +57,7 @@ export function ContactSection({
   const [submittedInquiry, setSubmittedInquiry] = useState<SavedInquiry | null>(
     null,
   );
-  const [savedInquiries, setSavedInquiries] = useState<SavedInquiry[]>([]);
-  const [emailCopied, setEmailCopied] = useState(false);
   const [summaryCopied, setSummaryCopied] = useState(false);
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as SavedInquiry[];
-        if (Array.isArray(parsed)) {
-          setSavedInquiries(parsed);
-        }
-      }
-    } catch {
-      // Ignore malformed storage entries
-    }
-  }, []);
 
   useEffect(() => {
     if (prefillVersion > 0 && prefillNote) {
@@ -111,24 +68,14 @@ export function ContactSection({
     }
   }, [prefillVersion, prefillNote]);
 
-  const handleCopyEmail = async () => {
-    try {
-      await navigator.clipboard.writeText(STUDIO_EMAIL);
-      setEmailCopied(true);
-      window.setTimeout(() => setEmailCopied(false), 2000);
-    } catch {
-      setEmailCopied(false);
-    }
-  };
-
   const handleCopySummary = async (inquiry: SavedInquiry) => {
     const summary = [
       `Reference: ${inquiry.referenceCode}`,
       `Name: ${inquiry.name}`,
       `Email: ${inquiry.email}`,
       inquiry.company ? `Company: ${inquiry.company}` : null,
-      `Scope: ${formatScopeLabel(inquiry.scope)}`,
-      `Budget: ${inquiry.budget}`,
+      `Scope: ${formatScopeLabel(inquiry.scope, inquiry.customScope)}`,
+      `Budget: ${formatBudgetLabel(inquiry.budget, inquiry.customBudget)}`,
       `Timeline: ${inquiry.timeline}`,
       `Brief: ${inquiry.message}`,
     ]
@@ -144,46 +91,18 @@ export function ContactSection({
     }
   };
 
-  const validateForm = () => {
-    const nextErrors: Record<string, string> = {};
-    if (!name.trim()) {
-      nextErrors.name = 'Please enter your full name.';
-    }
-    if (!email.trim()) {
-      nextErrors.email = 'Please provide a work or personal email address.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      nextErrors.email = 'Enter a valid email address (for example, alex@company.com).';
-    }
-    if (message.trim().length < 20) {
-      nextErrors.message =
-        'Share at least 20 characters about your product goals or timeline.';
-    }
-    return nextErrors;
-  };
-
-  const buildMailtoHref = (inquiry: SavedInquiry) => {
-    const subject = `[Forma & Code] ${formatScopeLabel(inquiry.scope)} Inquiry (${inquiry.referenceCode})`;
-    const body = [
-      `Reference: ${inquiry.referenceCode}`,
-      `Name: ${inquiry.name}`,
-      `Email: ${inquiry.email}`,
-      inquiry.company ? `Company: ${inquiry.company}` : null,
-      `Scope: ${formatScopeLabel(inquiry.scope)}`,
-      `Budget: ${inquiry.budget}`,
-      `Timeline: ${inquiry.timeline}`,
-      '',
-      'Project Brief:',
-      inquiry.message,
-    ]
-      .filter((line) => line !== null)
-      .join('\n');
-
-    return `mailto:${STUDIO_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
-  };
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const validationErrors = validateForm();
+    const validationErrors = validateInquiryFields({
+      name,
+      email,
+      company,
+      scope: selectedScope,
+      customScope,
+      budget,
+      customBudget,
+      message,
+    });
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
       return;
@@ -192,11 +111,15 @@ export function ContactSection({
     setErrors({});
 
     const code = `INQ-${Math.floor(1000 + Math.random() * 9000)}`;
-    const trimmedName = name.trim();
-    const trimmedEmail = email.trim();
-    const trimmedCompany = company.trim();
-    const trimmedMessage = message.trim();
-    const inquiryId = `${Date.now()}`;
+    const trimmedName = name.trim().slice(0, 100);
+    const trimmedEmail = email.trim().slice(0, 160);
+    const trimmedCompany = company.trim().slice(0, 120);
+    const trimmedCustomScope =
+      selectedScope === 'other' ? customScope.trim().slice(0, 100) : '';
+    const trimmedCustomBudget =
+      budget === 'Other' ? customBudget.trim().slice(0, 80) : '';
+    const trimmedMessage = message.trim().slice(0, 4000);
+    const inquiryId = `inq_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`;
 
     const initialEntry: SavedInquiry = {
       id: inquiryId,
@@ -205,7 +128,9 @@ export function ContactSection({
       email: trimmedEmail,
       company: trimmedCompany,
       scope: selectedScope,
+      ...(trimmedCustomScope ? { customScope: trimmedCustomScope } : {}),
       budget,
+      ...(trimmedCustomBudget ? { customBudget: trimmedCustomBudget } : {}),
       timeline,
       message: trimmedMessage,
       submittedAt: new Date().toLocaleDateString('en-US', {
@@ -216,14 +141,7 @@ export function ContactSection({
       deliveryStatus: 'sending',
     };
 
-    const initialUpdated = [initialEntry, ...savedInquiries].slice(0, 5);
-    setSavedInquiries(initialUpdated);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initialUpdated));
-    } catch {
-      // Storage quota fallback
-    }
-
+    onInquirySaved(initialEntry);
     let latestEntry = initialEntry;
 
     // Turn the Send button green ("Sent Successfully") immediately, then reveal full receipt
@@ -231,6 +149,8 @@ export function ContactSection({
     setName('');
     setEmail('');
     setCompany('');
+    setCustomScope('');
+    setCustomBudget('');
     setMessage('');
 
     window.setTimeout(() => {
@@ -238,83 +158,36 @@ export function ContactSection({
       setSubmittedInquiry((current) => current ?? latestEntry);
     }, 950);
 
-    let finalStatus: DeliveryStatus = 'mailto-fallback';
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 15000);
-
-    try {
-      const response = await fetch(FORMSUBMIT_ENDPOINT, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          name: trimmedName,
-          email: trimmedEmail,
-          company: trimmedCompany || 'Not provided',
-          scope: formatScopeLabel(selectedScope),
-          budget,
-          timeline,
-          message: trimmedMessage,
-          reference: code,
-          _subject: `[Forma & Code] New ${formatScopeLabel(selectedScope)} Inquiry from ${trimmedName}`,
-          _replyto: trimmedEmail,
-          _template: 'table',
-        }),
-      });
-
-      const data = (await response.json().catch(() => null)) as {
-        success?: boolean | string;
-        message?: string;
-      } | null;
-
-      if (response.ok && data) {
-        if (data.success === true || data.success === 'true') {
-          finalStatus = 'delivered';
-        } else if (
-          typeof data.message === 'string' &&
-          data.message.toLowerCase().includes('activat')
-        ) {
-          finalStatus = 'activation-pending';
-        }
-      }
-    } catch {
-      finalStatus = 'mailto-fallback';
-    } finally {
-      window.clearTimeout(timeoutId);
-    }
-
-    latestEntry = { ...latestEntry, deliveryStatus: finalStatus };
-    setSubmittedInquiry((prev) =>
-      prev && prev.id === inquiryId ? { ...prev, deliveryStatus: finalStatus } : prev,
-    );
-    setSavedInquiries((prev) => {
-      const next = prev.map((item) =>
-        item.id === inquiryId ? { ...item, deliveryStatus: finalStatus } : item,
-      );
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } catch {
-        // Storage quota fallback
-      }
-      return next;
+    const result = await postInquiryToBackend({
+      id: inquiryId,
+      referenceCode: code,
+      name: trimmedName,
+      email: trimmedEmail,
+      company: trimmedCompany,
+      scope: selectedScope,
+      customScope: trimmedCustomScope,
+      budget,
+      customBudget: trimmedCustomBudget,
+      timeline,
+      message: trimmedMessage,
     });
+
+    latestEntry = {
+      ...latestEntry,
+      deliveryStatus: result.status,
+      emailSent: result.emailSent,
+    };
+    onInquiryStatusUpdated(inquiryId, result.status);
+    setSubmittedInquiry((prev) =>
+      prev && prev.id === inquiryId
+        ? { ...prev, deliveryStatus: result.status, emailSent: result.emailSent }
+        : prev,
+    );
   };
 
   const handleResetReceipt = () => {
     setSubmittedInquiry(null);
     setSummaryCopied(false);
-  };
-
-  const handleClearSaved = () => {
-    setSavedInquiries([]);
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors
-    }
   };
 
   return (
@@ -336,7 +209,8 @@ export function ContactSection({
               <p className="text-base text-zinc-600 leading-relaxed">
                 Share a short brief about what you are shipping, your target
                 launch window, and where you need design or frontend leadership.
-                Every inquiry is reviewed directly within one business day.
+                Every inquiry is routed privately and reviewed within one
+                business day.
               </p>
             </div>
 
@@ -361,35 +235,18 @@ export function ContactSection({
               </div>
             </div>
 
-            <div className="rounded-2xl border border-zinc-200 bg-[#FAF9F6] p-5 space-y-3">
-              <p className="text-xs font-medium text-zinc-500">
-                Prefer direct email?
-              </p>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <a
-                  href={`mailto:${STUDIO_EMAIL}`}
-                  className="inline-flex items-center gap-2 text-sm font-semibold text-[#111111] hover:text-[#2563EB] transition-colors"
-                >
-                  <Mail className="h-4 w-4 text-zinc-500" />
-                  <span>{STUDIO_EMAIL}</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={handleCopyEmail}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                >
-                  {emailCopied ? (
-                    <>
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      <span>Copied</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3.5 w-3.5 text-zinc-500" />
-                      <span>Copy Address</span>
-                    </>
-                  )}
-                </button>
+            <div className="rounded-2xl border border-zinc-200 bg-[#FAF9F6] p-5 flex items-start gap-3">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#2563EB]" />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-[#111111]">
+                  Private Studio Routing
+                </p>
+                <p className="text-xs text-zinc-600 leading-relaxed">
+                  Direct contact addresses stay hidden from public pages to
+                  prevent spam and scraping. When you submit, your brief goes to
+                  the studio backend and a copy is automatically sent to your
+                  email.
+                </p>
               </div>
             </div>
 
@@ -401,7 +258,7 @@ export function ContactSection({
                   </h3>
                   <button
                     type="button"
-                    onClick={handleClearSaved}
+                    onClick={onClearSavedInquiries}
                     className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 transition-colors"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -416,7 +273,8 @@ export function ContactSection({
                         <span>{item.submittedAt}</span>
                       </div>
                       <p className="mt-1 text-sm font-medium text-[#111111]">
-                        {formatScopeLabel(item.scope)} · {item.budget}
+                        {formatScopeLabel(item.scope, item.customScope)} ·{' '}
+                        {formatBudgetLabel(item.budget, item.customBudget)}
                       </p>
                       <p className="mt-0.5 text-xs text-zinc-600 line-clamp-2">
                         {item.message}
@@ -435,7 +293,7 @@ export function ContactSection({
                 <div className="space-y-6 py-4" role="status" aria-live="polite">
                   <div className="flex items-start gap-3">
                     {submittedInquiry.deliveryStatus === 'sending' ? (
-                      <Loader2 className="mt-0.5 h-6 w-6 shrink-0 animate-spin text-[#2563EB]" />
+                      <BrandLogoMark className="mt-0.5 h-6 w-6 shrink-0 motion-safe:animate-pulse" />
                     ) : (
                       <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
                     )}
@@ -448,75 +306,79 @@ export function ContactSection({
                         }`}
                       >
                         {submittedInquiry.deliveryStatus === 'sending'
-                          ? `Sending to ${STUDIO_EMAIL}... · ${submittedInquiry.referenceCode}`
+                          ? `Routing inquiry... · ${submittedInquiry.referenceCode}`
                           : submittedInquiry.deliveryStatus === 'delivered'
-                            ? `Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
-                            : submittedInquiry.deliveryStatus === 'activation-pending'
-                              ? `Activation Email Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
-                              : `Brief Saved (${submittedInquiry.referenceCode})`}
+                            ? `Delivered to Forma & Code · ${submittedInquiry.referenceCode}`
+                            : submittedInquiry.deliveryStatus === 'quota-exceeded'
+                              ? `Database Quota Reached · ${submittedInquiry.referenceCode}`
+                              : `Saved Locally · ${submittedInquiry.referenceCode}`}
                       </p>
                       <h3 className="font-display text-2xl font-semibold text-[#111111]">
                         Thanks, {submittedInquiry.name}. Your brief is{' '}
                         {submittedInquiry.deliveryStatus === 'sending'
-                          ? 'on its way.'
+                          ? 'sending.'
                           : submittedInquiry.deliveryStatus === 'delivered'
-                            ? 'delivered.'
-                            : 'ready.'}
+                            ? 'in our inbox.'
+                            : 'saved locally.'}
                       </h3>
                       <p className="text-sm text-zinc-600 leading-relaxed">
                         {submittedInquiry.deliveryStatus === 'sending' ? (
                           <>
-                            Dispatching your{' '}
+                            Routing your{' '}
                             <span className="font-medium text-[#111111]">
-                              {formatScopeLabel(submittedInquiry.scope)}
+                              {formatScopeLabel(
+                                submittedInquiry.scope,
+                                submittedInquiry.customScope,
+                              )}
                             </span>{' '}
-                            brief to{' '}
-                            <span className="font-medium text-[#111111]">
-                              {STUDIO_EMAIL}
-                            </span>
-                            . Your summary is already saved below.
+                            brief securely to the studio backend.
                           </>
                         ) : submittedInquiry.deliveryStatus === 'delivered' ? (
                           <>
                             Your{' '}
                             <span className="font-medium text-[#111111]">
-                              {formatScopeLabel(submittedInquiry.scope)}
+                              {formatScopeLabel(
+                                submittedInquiry.scope,
+                                submittedInquiry.customScope,
+                              )}
                             </span>{' '}
-                            inquiry has been forwarded to{' '}
-                            <span className="font-medium text-[#111111]">
-                              {STUDIO_EMAIL}
-                            </span>
-                            . Forma &amp; Code will follow up at{' '}
-                            <span className="font-medium text-[#111111]">
-                              {submittedInquiry.email}
-                            </span>{' '}
-                            within 24 business hours.
+                            inquiry has been delivered to our inbox
+                            {submittedInquiry.emailSent ? (
+                              <>
+                                , and a copy has been automatically emailed to{' '}
+                                <span className="font-medium text-[#111111]">
+                                  {submittedInquiry.email}
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                . Expect a follow-up at{' '}
+                                <span className="font-medium text-[#111111]">
+                                  {submittedInquiry.email}
+                                </span>
+                              </>
+                            )}
+                            . Expect a response within 24 business hours.
                           </>
-                        ) : submittedInquiry.deliveryStatus === 'activation-pending' ? (
+                        ) : submittedInquiry.deliveryStatus === 'quota-exceeded' ? (
                           <>
-                            Check the inbox for{' '}
-                            <span className="font-medium text-[#111111]">
-                              {STUDIO_EMAIL}
-                            </span>{' '}
-                            and click the one-time FormSubmit activation link so
-                            future submissions arrive automatically, or send
-                            this brief directly via your email app below.
+                            Daily free-tier database write quota has been
+                            reached (resets midnight Pacific). Your summary is
+                            preserved below so you can copy it or try again
+                            later.
                           </>
                         ) : (
                           <>
                             Your brief for{' '}
                             <span className="font-medium text-[#111111]">
-                              {formatScopeLabel(submittedInquiry.scope)}
+                              {formatScopeLabel(
+                                submittedInquiry.scope,
+                                submittedInquiry.customScope,
+                              )}
                             </span>{' '}
-                            is saved locally. Click{' '}
-                            <span className="font-medium text-[#111111]">
-                              Send via Email App
-                            </span>{' '}
-                            below to deliver it straight to{' '}
-                            <span className="font-medium text-[#111111]">
-                              {STUDIO_EMAIL}
-                            </span>
-                            .
+                            could not reach the server right now and is saved
+                            locally on this device. Please try submitting again
+                            shortly.
                           </>
                         )}
                       </p>
@@ -528,13 +390,19 @@ export function ContactSection({
                       <div>
                         <p className="text-xs text-zinc-500">Scope</p>
                         <p className="mt-0.5 font-medium text-[#111111]">
-                          {formatScopeLabel(submittedInquiry.scope)}
+                          {formatScopeLabel(
+                            submittedInquiry.scope,
+                            submittedInquiry.customScope,
+                          )}
                         </p>
                       </div>
                       <div>
                         <p className="text-xs text-zinc-500">Budget Range</p>
                         <p className="mt-0.5 font-medium text-[#111111] tabular-nums">
-                          {submittedInquiry.budget}
+                          {formatBudgetLabel(
+                            submittedInquiry.budget,
+                            submittedInquiry.customBudget,
+                          )}
                         </p>
                       </div>
                       <div>
@@ -553,67 +421,6 @@ export function ContactSection({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
-                    {submittedInquiry.deliveryStatus !== 'delivered' &&
-                      submittedInquiry.deliveryStatus !== 'sending' && (
-                        <>
-                          <a
-                            href={buildMailtoHref(submittedInquiry)}
-                            className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                          >
-                            <Mail className="h-4 w-4" />
-                            <span>Send via Email App</span>
-                          </a>
-                          <form
-                            action={`https://formsubmit.co/${STUDIO_EMAIL}`}
-                            method="POST"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-block"
-                          >
-                            <input
-                              type="hidden"
-                              name="name"
-                              value={submittedInquiry.name}
-                            />
-                            <input
-                              type="hidden"
-                              name="email"
-                              value={submittedInquiry.email}
-                            />
-                            <input
-                              type="hidden"
-                              name="scope"
-                              value={formatScopeLabel(submittedInquiry.scope)}
-                            />
-                            <input
-                              type="hidden"
-                              name="budget"
-                              value={submittedInquiry.budget}
-                            />
-                            <input
-                              type="hidden"
-                              name="timeline"
-                              value={submittedInquiry.timeline}
-                            />
-                            <input
-                              type="hidden"
-                              name="message"
-                              value={submittedInquiry.message}
-                            />
-                            <input
-                              type="hidden"
-                              name="_subject"
-                              value={`[Forma & Code] Inquiry ${submittedInquiry.referenceCode}`}
-                            />
-                            <button
-                              type="submit"
-                              className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-[#111111] transition-colors hover:bg-zinc-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                            >
-                              Activate Auto-Email (1-Time)
-                            </button>
-                          </form>
-                        </>
-                      )}
                     <button
                       type="button"
                       onClick={handleResetReceipt}
@@ -655,6 +462,7 @@ export function ContactSection({
                         id="contact-name"
                         name="name"
                         type="text"
+                        maxLength={100}
                         autoComplete="name"
                         value={name}
                         onChange={(e) => {
@@ -688,6 +496,7 @@ export function ContactSection({
                         id="contact-email"
                         name="email"
                         type="email"
+                        maxLength={160}
                         autoComplete="email"
                         value={email}
                         onChange={(e) => {
@@ -702,6 +511,10 @@ export function ContactSection({
                           errors.email ? 'border-rose-500' : 'border-zinc-200'
                         }`}
                       />
+                      <p className="text-xs text-zinc-500">
+                        You will automatically receive an email copy of your
+                        inquiry.
+                      </p>
                       {errors.email && (
                         <p className="flex items-center gap-1.5 text-xs text-rose-600">
                           <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -717,12 +530,15 @@ export function ContactSection({
                       className="block text-sm font-medium text-[#111111]"
                     >
                       Company or Organization{' '}
-                      <span className="text-zinc-400 font-normal">(Optional)</span>
+                      <span className="text-zinc-400 font-normal">
+                        (Optional)
+                      </span>
                     </label>
                     <input
                       id="contact-company"
                       name="company"
                       type="text"
+                      maxLength={120}
                       autoComplete="organization"
                       value={company}
                       onChange={(e) => setCompany(e.target.value)}
@@ -731,20 +547,28 @@ export function ContactSection({
                     />
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <span className="block text-sm font-medium text-[#111111]">
                       Engagement Scope
                     </span>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    <div className="flex flex-wrap gap-2">
                       {SCOPE_OPTIONS.map((option) => {
                         const active = selectedScope === option.id;
                         return (
                           <button
                             key={option.id}
                             type="button"
-                            onClick={() => onSelectScope(option.id)}
+                            onClick={() => {
+                              onSelectScope(option.id);
+                              if (option.id !== 'other' && errors.customScope) {
+                                setErrors((prev) => ({
+                                  ...prev,
+                                  customScope: '',
+                                }));
+                              }
+                            }}
                             aria-pressed={active}
-                            className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                            className={`rounded-lg border px-3.5 py-2.5 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                               active
                                 ? 'border-[#2563EB] bg-[#2563EB] text-white'
                                 : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:text-[#111111]'
@@ -755,23 +579,72 @@ export function ContactSection({
                         );
                       })}
                     </div>
+
+                    {selectedScope === 'other' && (
+                      <div className="pt-1 space-y-1.5">
+                        <label
+                          htmlFor="contact-custom-scope"
+                          className="block text-xs font-medium text-[#111111]"
+                        >
+                          Specify Engagement Scope{' '}
+                          <span className="text-[#2563EB]">*</span>
+                        </label>
+                        <input
+                          id="contact-custom-scope"
+                          name="customScope"
+                          type="text"
+                          maxLength={100}
+                          value={customScope}
+                          onChange={(e) => {
+                            setCustomScope(e.target.value);
+                            if (errors.customScope) {
+                              setErrors((prev) => ({
+                                ...prev,
+                                customScope: '',
+                              }));
+                            }
+                          }}
+                          placeholder="e.g., UX Audit, Framer Marketing Build, Pitch Deck"
+                          aria-invalid={Boolean(errors.customScope)}
+                          className={`w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#111111] placeholder:text-zinc-400 transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#2563EB] ${
+                            errors.customScope
+                              ? 'border-rose-500'
+                              : 'border-zinc-200'
+                          }`}
+                        />
+                        {errors.customScope && (
+                          <p className="flex items-center gap-1.5 text-xs text-rose-600">
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{errors.customScope}</span>
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid gap-5 sm:grid-cols-2">
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
                       <span className="block text-sm font-medium text-[#111111]">
                         Estimated Budget
                       </span>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {BUDGET_OPTIONS.map((option) => {
                           const active = budget === option;
                           return (
                             <button
                               key={option}
                               type="button"
-                              onClick={() => setBudget(option)}
+                              onClick={() => {
+                                setBudget(option);
+                                if (option !== 'Other' && errors.customBudget) {
+                                  setErrors((prev) => ({
+                                    ...prev,
+                                    customBudget: '',
+                                  }));
+                                }
+                              }}
                               aria-pressed={active}
-                              className={`rounded-lg border px-3 py-2 text-xs font-medium tabular-nums transition-colors whitespace-nowrap truncate focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
+                              className={`rounded-lg border px-3 py-2 text-xs font-medium tabular-nums transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] ${
                                 active
                                   ? 'border-[#111111] bg-[#111111] text-white'
                                   : 'border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300'
@@ -782,6 +655,47 @@ export function ContactSection({
                           );
                         })}
                       </div>
+
+                      {budget === 'Other' && (
+                        <div className="pt-1 space-y-1.5">
+                          <label
+                            htmlFor="contact-custom-budget"
+                            className="block text-xs font-medium text-[#111111]"
+                          >
+                            Specify Estimated Budget{' '}
+                            <span className="text-[#2563EB]">*</span>
+                          </label>
+                          <input
+                            id="contact-custom-budget"
+                            name="customBudget"
+                            type="text"
+                            maxLength={80}
+                            value={customBudget}
+                            onChange={(e) => {
+                              setCustomBudget(e.target.value);
+                              if (errors.customBudget) {
+                                setErrors((prev) => ({
+                                  ...prev,
+                                  customBudget: '',
+                                }));
+                              }
+                            }}
+                            placeholder="e.g., $3,000 fixed or phased milestone"
+                            aria-invalid={Boolean(errors.customBudget)}
+                            className={`w-full rounded-lg border bg-white px-4 py-2.5 text-sm text-[#111111] placeholder:text-zinc-400 transition-colors focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-[#2563EB] ${
+                              errors.customBudget
+                                ? 'border-rose-500'
+                                : 'border-zinc-200'
+                            }`}
+                          />
+                          {errors.customBudget && (
+                            <p className="flex items-center gap-1.5 text-xs text-rose-600">
+                              <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                              <span>{errors.customBudget}</span>
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-2">
@@ -828,6 +742,7 @@ export function ContactSection({
                       id="contact-brief"
                       name="message"
                       rows={4}
+                      maxLength={4000}
                       value={message}
                       onChange={(e) => {
                         setMessage(e.target.value);
@@ -849,10 +764,7 @@ export function ContactSection({
                     )}
                   </div>
 
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pt-2">
-                    <p className="text-xs text-zinc-500">
-                      No spam or automated mailing lists—direct studio reply only.
-                    </p>
+                  <div className="flex items-center justify-end pt-2">
                     <button
                       type="submit"
                       disabled={showSentButton}

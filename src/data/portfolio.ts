@@ -8,7 +8,8 @@ export type ServiceScopeId =
   | 'product-design'
   | 'design-system'
   | 'web-engineering'
-  | 'advisory';
+  | 'advisory'
+  | 'other';
 
 export interface PortfolioProject {
   id: string;

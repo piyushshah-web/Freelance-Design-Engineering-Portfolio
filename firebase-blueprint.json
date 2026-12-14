@@ -1,0 +1,173 @@
+{
+  "entities": {
+    "Inquiry": {
+      "title": "Inquiry",
+      "description": "A client project brief submitted through the portfolio contact form.",
+      "type": "object",
+      "properties": {
+        "referenceCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9-]+$",
+          "description": "Human-readable inquiry code such as INQ-4821."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Full name of the prospective client."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "description": "Client reply email address."
+        },
+        "ccEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "description": "Optional additional CC email address provided by the client."
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional company or organization name."
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "product-design",
+            "design-system",
+            "web-engineering",
+            "advisory",
+            "other"
+          ],
+          "description": "Requested engagement scope."
+        },
+        "customScope": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Custom engagement scope description when scope is set to other."
+        },
+        "budget": {
+          "type": "string",
+          "enum": [
+            "$5k – $10k",
+            "$10k – $25k",
+            "$25k+",
+            "Hourly / Retainer",
+            "Other"
+          ],
+          "description": "Estimated budget bracket."
+        },
+        "customBudget": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Custom budget range description when budget is set to Other."
+        },
+        "timeline": {
+          "type": "string",
+          "enum": [
+            "Immediate (2 weeks)",
+            "1–2 Months",
+            "Flexible"
+          ],
+          "description": "Desired kickoff timeline."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 4000,
+          "description": "Project goals, context, and milestones."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "reviewed",
+            "replied",
+            "archived"
+          ],
+          "description": "Workflow status managed by the studio admin."
+        },
+        "adminNote": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Internal note added by the admin in the inbox."
+        },
+        "recipientEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "description": "Studio owner email attached exclusively by the backend when routing the inquiry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the inquiry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the inquiry was last updated."
+        }
+      },
+      "required": [
+        "referenceCode",
+        "name",
+        "email",
+        "company",
+        "scope",
+        "budget",
+        "timeline",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized studio administrator record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Verified administrator email address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin access was granted."
+        }
+      },
+      "required": [
+        "email",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/inquiries/{inquiryId}": {
+      "schema": {
+        "$ref": "#/entities/Inquiry"
+      },
+      "description": "Publicly creatable client inquiries readable and manageable strictly by verified admins."
+    },
+    "/admins/{adminId}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Authorized admin UID registry."
+    }
+  }
+}

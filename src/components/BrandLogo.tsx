@@ -24,3 +24,35 @@ export function BrandLogoMark({ className = 'h-7 w-7' }: BrandLogoMarkProps) {
     </svg>
   );
 }
+
+interface BrandLoaderProps {
+  label?: string;
+  compact?: boolean;
+}
+
+export function BrandLoader({
+  label = 'Loading Forma & Code...',
+  compact = false,
+}: BrandLoaderProps) {
+  return (
+    <div
+      className={`flex flex-col items-center justify-center gap-3 text-center ${
+        compact ? 'py-4' : 'py-12'
+      }`}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="relative flex items-center justify-center">
+        <BrandLogoMark
+          className={`${compact ? 'h-8 w-8' : 'h-11 w-11'} motion-safe:animate-pulse`}
+        />
+      </div>
+      <div className="space-y-1">
+        <p className="font-display text-sm font-semibold text-[#111111]">
+          Forma &amp; Code
+        </p>
+        <p className="text-xs text-zinc-500">{label}</p>
+      </div>
+    </div>
+  );
+}

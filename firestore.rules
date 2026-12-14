@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdminEmail() {
+      return request.auth.token.email == 'Shahboy.gzb@gmail.com' ||
+        request.auth.token.email == 'shahboy.gzb@gmail.com' ||
+        request.auth.token.email == 'piyushshahgzb1@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        isBootstrappedAdminEmail() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidScope(scope) {
+      return scope in ['product-design', 'design-system', 'web-engineering', 'advisory', 'other'];
+    }
+
+    function isValidBudget(budget) {
+      return budget in ['$5k – $10k', '$10k – $25k', '$25k+', 'Hourly / Retainer', 'Other'];
+    }
+
+    function isValidTimeline(timeline) {
+      return timeline in ['Immediate (2 weeks)', '1–2 Months', 'Flexible'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['new', 'reviewed', 'replied', 'archived'];
+    }
+
+    function isValidInquiryShape(data) {
+      return data.keys().hasAll([
+          'referenceCode',
+          'name',
+          'email',
+          'company',
+          'scope',
+          'budget',
+          'timeline',
+          'message',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'referenceCode',
+          'name',
+          'email',
+          'ccEmail',
+          'company',
+          'scope',
+          'customScope',
+          'budget',
+          'customBudget',
+          'timeline',
+          'message',
+          'status',
+          'adminNote',
+          'recipientEmail',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.referenceCode is string &&
+        data.referenceCode.size() >= 4 &&
+        data.referenceCode.size() <= 24 &&
+        data.referenceCode.matches('^[A-Z0-9\\-]+$') &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 100 &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 160 &&
+        data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
+        (!('ccEmail' in data) || (
+          data.ccEmail is string &&
+          data.ccEmail.size() >= 5 &&
+          data.ccEmail.size() <= 160 &&
+          data.ccEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        )) &&
+        data.company is string &&
+        data.company.size() <= 120 &&
+        isValidScope(data.scope) &&
+        (data.scope != 'other' || (
+          'customScope' in data &&
+          data.customScope is string &&
+          data.customScope.size() >= 1 &&
+          data.customScope.size() <= 100
+        )) &&
+        (!('customScope' in data) || (data.customScope is string && data.customScope.size() <= 100)) &&
+        isValidBudget(data.budget) &&
+        (data.budget != 'Other' || (
+          'customBudget' in data &&
+          data.customBudget is string &&
+          data.customBudget.size() >= 1 &&
+          data.customBudget.size() <= 80
+        )) &&
+        (!('customBudget' in data) || (data.customBudget is string && data.customBudget.size() <= 80)) &&
+        isValidTimeline(data.timeline) &&
+        data.message is string &&
+        data.message.size() >= 20 &&
+        data.message.size() <= 4000 &&
+        isValidStatus(data.status) &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 1000)) &&
+        (!('recipientEmail' in data) || (
+          data.recipientEmail is string &&
+          data.recipientEmail.size() >= 5 &&
+          data.recipientEmail.size() <= 160 &&
+          data.recipientEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        )) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInquiryCreate(data) {
+      return isValidInquiryShape(data) &&
+        data.status == 'new' &&
+        !('adminNote' in data) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidInquiryUpdate(data) {
+      return isValidInquiryShape(data) &&
+        data.createdAt == existing().createdAt &&
+        data.referenceCode == existing().referenceCode &&
+        data.name == existing().name &&
+        data.email == existing().email &&
+        ((!('ccEmail' in existing()) && !('ccEmail' in data)) ||
+          (('ccEmail' in existing()) && ('ccEmail' in data) && data.ccEmail == existing().ccEmail)) &&
+        data.company == existing().company &&
+        data.scope == existing().scope &&
+        ((!('customScope' in existing()) && !('customScope' in data)) ||
+          (('customScope' in existing()) && ('customScope' in data) && data.customScope == existing().customScope)) &&
+        data.budget == existing().budget &&
+        ((!('customBudget' in existing()) && !('customBudget' in data)) ||
+          (('customBudget' in existing()) && ('customBudget' in data) && data.customBudget == existing().customBudget)) &&
+        data.timeline == existing().timeline &&
+        data.message == existing().message &&
+        ((!('recipientEmail' in existing()) && !('recipientEmail' in data)) ||
+          (('recipientEmail' in existing()) && ('recipientEmail' in data) && data.recipientEmail == existing().recipientEmail)) &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['email', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'createdAt']) &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 160 &&
+        data.createdAt is timestamp;
+    }
+
+    // 3. Inquiries Collection (Public create, Admin-only read/update/delete)
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(inquiryId) && isValidInquiryCreate(incoming());
+      allow update: if isValidId(inquiryId) &&
+        isVerifiedEmail() &&
+        isValidInquiryUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if isValidId(inquiryId) && isAdmin();
+    }
+
+    // 4. Admins Registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isAdmin() || (isVerifiedEmail() && request.auth.uid == adminId));
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId) &&
+        isVerifiedEmail() &&
+        isValidAdminDoc(incoming()) &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+  }
+}

@@ -179,6 +179,8 @@ export default function App() {
                     src={HERO_IMAGE}
                     alt="Forma & Code studio desk reviewing product interface flows"
                     referrerPolicy="no-referrer"
+                    decoding="async"
+                    fetchPriority="high"
                     onError={() => setHeroImageFailed(true)}
                     className="h-full w-full object-cover"
                   />

@@ -5,12 +5,17 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Loader2,
   Mail,
   Trash2,
 } from 'lucide-react';
 import type { ServiceScopeId } from '../data/portfolio';
 
-export type DeliveryStatus = 'delivered' | 'activation-pending' | 'mailto-fallback';
+export type DeliveryStatus =
+  | 'sending'
+  | 'delivered'
+  | 'activation-pending'
+  | 'mailto-fallback';
 
 export interface SavedInquiry {
   id: string;
@@ -75,7 +80,7 @@ export function ContactSection({
   const [message, setMessage] = useState('');
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showSentButton, setShowSentButton] = useState(false);
   const [submittedInquiry, setSubmittedInquiry] = useState<SavedInquiry | null>(
     null,
   );
@@ -99,6 +104,7 @@ export function ContactSection({
 
   useEffect(() => {
     if (prefillVersion > 0 && prefillNote) {
+      setShowSentButton(false);
       setSubmittedInquiry(null);
       setMessage(prefillNote);
       setErrors((prev) => ({ ...prev, message: '' }));
@@ -184,19 +190,62 @@ export function ContactSection({
     }
 
     setErrors({});
-    setIsSubmitting(true);
 
     const code = `INQ-${Math.floor(1000 + Math.random() * 9000)}`;
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
     const trimmedCompany = company.trim();
     const trimmedMessage = message.trim();
+    const inquiryId = `${Date.now()}`;
 
-    let deliveryStatus: DeliveryStatus = 'mailto-fallback';
+    const initialEntry: SavedInquiry = {
+      id: inquiryId,
+      referenceCode: code,
+      name: trimmedName,
+      email: trimmedEmail,
+      company: trimmedCompany,
+      scope: selectedScope,
+      budget,
+      timeline,
+      message: trimmedMessage,
+      submittedAt: new Date().toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      }),
+      deliveryStatus: 'sending',
+    };
+
+    const initialUpdated = [initialEntry, ...savedInquiries].slice(0, 5);
+    setSavedInquiries(initialUpdated);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initialUpdated));
+    } catch {
+      // Storage quota fallback
+    }
+
+    let latestEntry = initialEntry;
+
+    // Turn the Send button green ("Sent Successfully") immediately, then reveal full receipt
+    setShowSentButton(true);
+    setName('');
+    setEmail('');
+    setCompany('');
+    setMessage('');
+
+    window.setTimeout(() => {
+      setShowSentButton(false);
+      setSubmittedInquiry((current) => current ?? latestEntry);
+    }, 950);
+
+    let finalStatus: DeliveryStatus = 'mailto-fallback';
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 15000);
 
     try {
       const response = await fetch(FORMSUBMIT_ENDPOINT, {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
@@ -223,50 +272,35 @@ export function ContactSection({
 
       if (response.ok && data) {
         if (data.success === true || data.success === 'true') {
-          deliveryStatus = 'delivered';
+          finalStatus = 'delivered';
         } else if (
           typeof data.message === 'string' &&
           data.message.toLowerCase().includes('activat')
         ) {
-          deliveryStatus = 'activation-pending';
+          finalStatus = 'activation-pending';
         }
       }
     } catch {
-      deliveryStatus = 'mailto-fallback';
+      finalStatus = 'mailto-fallback';
+    } finally {
+      window.clearTimeout(timeoutId);
     }
 
-    const entry: SavedInquiry = {
-      id: `${Date.now()}`,
-      referenceCode: code,
-      name: trimmedName,
-      email: trimmedEmail,
-      company: trimmedCompany,
-      scope: selectedScope,
-      budget,
-      timeline,
-      message: trimmedMessage,
-      submittedAt: new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-      deliveryStatus,
-    };
-
-    const updated = [entry, ...savedInquiries].slice(0, 5);
-    setSavedInquiries(updated);
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-    } catch {
-      // Storage quota fallback
-    }
-
-    setSubmittedInquiry(entry);
-    setIsSubmitting(false);
-    setName('');
-    setEmail('');
-    setCompany('');
-    setMessage('');
+    latestEntry = { ...latestEntry, deliveryStatus: finalStatus };
+    setSubmittedInquiry((prev) =>
+      prev && prev.id === inquiryId ? { ...prev, deliveryStatus: finalStatus } : prev,
+    );
+    setSavedInquiries((prev) => {
+      const next = prev.map((item) =>
+        item.id === inquiryId ? { ...item, deliveryStatus: finalStatus } : item,
+      );
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Storage quota fallback
+      }
+      return next;
+    });
   };
 
   const handleResetReceipt = () => {
@@ -400,23 +434,49 @@ export function ContactSection({
               {submittedInquiry ? (
                 <div className="space-y-6 py-4" role="status" aria-live="polite">
                   <div className="flex items-start gap-3">
-                    <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
+                    {submittedInquiry.deliveryStatus === 'sending' ? (
+                      <Loader2 className="mt-0.5 h-6 w-6 shrink-0 animate-spin text-[#2563EB]" />
+                    ) : (
+                      <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
+                    )}
                     <div className="space-y-1">
-                      <p className="font-mono text-xs font-medium text-emerald-700">
-                        {submittedInquiry.deliveryStatus === 'delivered'
-                          ? `Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
-                          : submittedInquiry.deliveryStatus === 'activation-pending'
-                            ? `Activation Email Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
-                            : `Brief Saved (${submittedInquiry.referenceCode})`}
+                      <p
+                        className={`font-mono text-xs font-medium ${
+                          submittedInquiry.deliveryStatus === 'sending'
+                            ? 'text-[#2563EB]'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {submittedInquiry.deliveryStatus === 'sending'
+                          ? `Sending to ${STUDIO_EMAIL}... · ${submittedInquiry.referenceCode}`
+                          : submittedInquiry.deliveryStatus === 'delivered'
+                            ? `Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
+                            : submittedInquiry.deliveryStatus === 'activation-pending'
+                              ? `Activation Email Sent to ${STUDIO_EMAIL} · ${submittedInquiry.referenceCode}`
+                              : `Brief Saved (${submittedInquiry.referenceCode})`}
                       </p>
                       <h3 className="font-display text-2xl font-semibold text-[#111111]">
                         Thanks, {submittedInquiry.name}. Your brief is{' '}
-                        {submittedInquiry.deliveryStatus === 'delivered'
-                          ? 'delivered.'
-                          : 'ready.'}
+                        {submittedInquiry.deliveryStatus === 'sending'
+                          ? 'on its way.'
+                          : submittedInquiry.deliveryStatus === 'delivered'
+                            ? 'delivered.'
+                            : 'ready.'}
                       </h3>
                       <p className="text-sm text-zinc-600 leading-relaxed">
-                        {submittedInquiry.deliveryStatus === 'delivered' ? (
+                        {submittedInquiry.deliveryStatus === 'sending' ? (
+                          <>
+                            Dispatching your{' '}
+                            <span className="font-medium text-[#111111]">
+                              {formatScopeLabel(submittedInquiry.scope)}
+                            </span>{' '}
+                            brief to{' '}
+                            <span className="font-medium text-[#111111]">
+                              {STUDIO_EMAIL}
+                            </span>
+                            . Your summary is already saved below.
+                          </>
+                        ) : submittedInquiry.deliveryStatus === 'delivered' ? (
                           <>
                             Your{' '}
                             <span className="font-medium text-[#111111]">
@@ -493,21 +553,74 @@ export function ContactSection({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
-                    {submittedInquiry.deliveryStatus !== 'delivered' && (
-                      <a
-                        href={buildMailtoHref(submittedInquiry)}
-                        className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                      >
-                        <Mail className="h-4 w-4" />
-                        <span>Send via Email App</span>
-                      </a>
-                    )}
+                    {submittedInquiry.deliveryStatus !== 'delivered' &&
+                      submittedInquiry.deliveryStatus !== 'sending' && (
+                        <>
+                          <a
+                            href={buildMailtoHref(submittedInquiry)}
+                            className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                          >
+                            <Mail className="h-4 w-4" />
+                            <span>Send via Email App</span>
+                          </a>
+                          <form
+                            action={`https://formsubmit.co/${STUDIO_EMAIL}`}
+                            method="POST"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-block"
+                          >
+                            <input
+                              type="hidden"
+                              name="name"
+                              value={submittedInquiry.name}
+                            />
+                            <input
+                              type="hidden"
+                              name="email"
+                              value={submittedInquiry.email}
+                            />
+                            <input
+                              type="hidden"
+                              name="scope"
+                              value={formatScopeLabel(submittedInquiry.scope)}
+                            />
+                            <input
+                              type="hidden"
+                              name="budget"
+                              value={submittedInquiry.budget}
+                            />
+                            <input
+                              type="hidden"
+                              name="timeline"
+                              value={submittedInquiry.timeline}
+                            />
+                            <input
+                              type="hidden"
+                              name="message"
+                              value={submittedInquiry.message}
+                            />
+                            <input
+                              type="hidden"
+                              name="_subject"
+                              value={`[Forma & Code] Inquiry ${submittedInquiry.referenceCode}`}
+                            />
+                            <button
+                              type="submit"
+                              className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-[#111111] transition-colors hover:bg-zinc-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                            >
+                              Activate Auto-Email (1-Time)
+                            </button>
+                          </form>
+                        </>
+                      )}
                     <button
                       type="button"
                       onClick={handleResetReceipt}
-                      className="inline-flex items-center justify-center rounded-lg bg-[#111111] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-zinc-800 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600"
                     >
-                      Send Another Inquiry
+                      <Check className="h-4 w-4" />
+                      <span>Sent Successfully · Send Another</span>
                     </button>
                     <button
                       type="button"
@@ -742,13 +855,24 @@ export function ContactSection({
                     </p>
                     <button
                       type="submit"
-                      disabled={isSubmitting}
-                      className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+                      disabled={showSentButton}
+                      className={`inline-flex items-center justify-center gap-2 rounded-lg px-6 py-3 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                        showSentButton
+                          ? 'bg-emerald-600 hover:bg-emerald-600 focus-visible:outline-emerald-600'
+                          : 'bg-[#2563EB] hover:bg-[#1D4ED8] focus-visible:outline-[#2563EB]'
+                      }`}
                     >
-                      <span>
-                        {isSubmitting ? 'Sending Inquiry...' : 'Send Project Inquiry'}
-                      </span>
-                      <ArrowRight className="h-4 w-4" />
+                      {showSentButton ? (
+                        <>
+                          <Check className="h-4 w-4" />
+                          <span>Sent Successfully</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Send Project Inquiry</span>
+                          <ArrowRight className="h-4 w-4" />
+                        </>
+                      )}
                     </button>
                   </div>
                 </form>

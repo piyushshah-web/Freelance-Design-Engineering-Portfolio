@@ -43,6 +43,8 @@ export function ProjectCard({
               src={project.image}
               alt={`${project.title} preview for ${project.client}`}
               referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
               onError={() => setImageFailed(true)}
               className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02]"
             />
